@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>我的个人主页</title>
+    <link rel="stylesheet" href="style.css">
+    <!-- 引入 Three.js -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <!-- 背景层：用于实现两张背景图的平滑渐变 -->
+    <div class="bg-layer bg-original"></div>
+    <div class="bg-layer bg-new" id="bgNew"></div>
+
+    <!-- WebGL 场景容器 (用于粒子/光效和泡泡) -->
+    <div id="webgl-container"></div>
+    
+    <div class="container" id="mainContainer">
+        <h1 class="welcome-text">欢迎来到我的主页</h1>
+        
+        <a href="#" class="avatar-link" id="avatarLink">
+            <img src="public/touxiang.png" alt="我的头像" class="avatar-image">
+        </a>
+    </div>
+
+    <!-- 交互脚本 (Three.js 模块) -->
+    <script type="module">
+        import * as THREE from 'three';
+
+        // ==========================================
+        // 1. 初始化 Three.js 场景 (仅 WebGL)
+        // ==========================================
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 2000);
+        camera.position.z = 1000;
+
+        // WebGL 渲染器 
+        const webglContainer = document.getElementById('webgl-container');
+        const webglRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+        webglRenderer.setSize(window.innerWidth, window.innerHeight);
+        webglRenderer.setPixelRatio(window.devicePixelRatio);
+        webglContainer.appendChild(webglRenderer.domElement);
+
+        // 添加灯光，让泡泡有立体反光效果
+        const ambientLight = new THREE.AmbientLight(0xffffff, 1.2); // 增强环境光
+        scene.add(ambientLight);
+        
+        // 主光源
+        const dirLight = new THREE.DirectionalLight(0xffffff, 3.0);
+        dirLight.position.set(500, 1000, 500);
+        scene.add(dirLight);
+
+        // 补光：让泡泡边缘有一点蓝紫色的梦幻反光
+        const pointLight1 = new THREE.PointLight(0x88ccff, 5, 2000);
+        pointLight1.position.set(-500, -500, 500);
+        scene.add(pointLight1);
+        
+        const pointLight2 = new THREE.PointLight(0xff88ee, 5, 2000);
+        pointLight2.position.set(500, 500, 500);
+        scene.add(pointLight2);
+
+        // ==========================================
+        // 2. 创建 3D 环境粒子 / 萤火虫特效
+        // ==========================================
+        const particleCount = 600;
+        const pGeometry = new THREE.BufferGeometry();
+        const pPositions = [];
+        for(let i = 0; i < particleCount; i++) {
+            pPositions.push((Math.random() - 0.5) * 2500); 
+            pPositions.push((Math.random() - 0.5) * 2500); 
+            pPositions.push((Math.random() - 0.5) * 2500); 
+        }
+        pGeometry.setAttribute('position', new THREE.Float32BufferAttribute(pPositions, 3));
+        
+        const canvas = document.createElement('canvas');
+        canvas.width = 16;
+        canvas.height = 16;
+        const ctx = canvas.getContext('2d');
+        const gradient = ctx.createRadialGradient(8, 8, 0, 8, 8, 8);
+        gradient.addColorStop(0, 'rgba(255,255,255,1)');
+        gradient.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 16, 16);
+        const particleTexture = new THREE.CanvasTexture(canvas);
+
+        const pMaterial = new THREE.PointsMaterial({
+            color: 0xaaddff, 
+            size: 12,
+            map: particleTexture,
+            transparent: true,
+            opacity: 0, 
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        });
+        const particles = new THREE.Points(pGeometry, pMaterial);
+        scene.add(particles);
+
+        // ==========================================
+        // 3. 创建 3D 悬浮泡泡与文字
+        // ==========================================
+        const bubbleData = [
+            { text: "关于我", target: new THREE.Vector3(-350, 50, 100), radius: 90 },
+            { text: "技术栈", target: new THREE.Vector3(0, 150, 200), radius: 110 },
+            { text: "个人经验", target: new THREE.Vector3(350, -20, 50), radius: 100 }
+        ];
+
+        // 泡泡的玻璃/气泡材质 (纯净透明)
+        const bubbleMaterial = new THREE.MeshPhysicalMaterial({
+            color: 0xffffff,
+            metalness: 0.1,
+            roughness: 0.05, 
+            transmission: 0, 
+            transparent: true,
+            opacity: 0.15, 
+            clearcoat: 1.0, 
+            clearcoatRoughness: 0.1,
+            depthWrite: false, 
+            side: THREE.DoubleSide
+        });
+
+        // 生成带有文字的 Sprite
+        function createTextSprite(message, scaleRatio) {
+            const tCanvas = document.createElement('canvas');
+            tCanvas.width = 512;
+            tCanvas.height = 256;
+            const tCtx = tCanvas.getContext('2d');
+            tCtx.fillStyle = 'rgba(0,0,0,0)';
+            tCtx.fillRect(0, 0, tCanvas.width, tCanvas.height);
+            tCtx.font = 'bold 80px "Segoe UI", sans-serif';
+            tCtx.textAlign = 'center';
+            tCtx.textBaseline = 'middle';
+            tCtx.fillStyle = '#ffffff'; 
+            tCtx.shadowColor = 'rgba(0,0,0,0.5)';
+            tCtx.shadowBlur = 10;
+            tCtx.fillText(message, tCanvas.width/2, tCanvas.height/2);
+
+            const texture = new THREE.CanvasTexture(tCanvas);
+            const spriteMat = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
+            const sprite = new THREE.Sprite(spriteMat);
+            sprite.scale.set(256 * scaleRatio, 128 * scaleRatio, 1);
+            return sprite;
+        }
+
+        const bubbles = [];
+        bubbleData.forEach(data => {
+            const geometry = new THREE.SphereGeometry(data.radius, 64, 64);
+            const mesh = new THREE.Mesh(geometry, bubbleMaterial);
+            
+            // 将文字 Sprite 放到泡泡内部
+            const sprite = createTextSprite(data.text, data.radius / 100);
+            mesh.add(sprite);
+
+            // 初始位置：随机分布在很远的地方（四面八方）
+            const angle = Math.random() * Math.PI * 2;
+            const distance = 1500 + Math.random() * 500;
+            const hiddenPos = new THREE.Vector3(
+                Math.cos(angle) * distance,
+                (Math.random() - 0.5) * distance,
+                Math.sin(angle) * distance - 500
+            );
+            
+            mesh.position.copy(hiddenPos);
+            scene.add(mesh);
+
+            bubbles.push({
+                mesh: mesh,
+                sprite: sprite, // 记录文字对象以便单独改变透明度
+                radius: data.radius, // 记录半径供水雾使用
+                targetPos: data.target,
+                hiddenPos: hiddenPos,
+                offset: Math.random() * 100 // 随机时间偏移，让每个泡泡浮动不同步
+            });
+        });
+
+        // ==========================================
+        // 4. 水雾爆破粒子系统
+        // ==========================================
+        const activeExplosions = [];
+
+        function createMist(position, radius) {
+            const particleCount = 1500; // 水雾粒子数量
+            const geometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(particleCount * 3);
+            const velocities = [];
+
+            for (let i = 0; i < particleCount; i++) {
+                // 在球体表面及内部生成随机点
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos((Math.random() * 2) - 1);
+                const r = radius * (0.8 + Math.random() * 0.2);
+                
+                const x = r * Math.sin(phi) * Math.cos(theta);
+                const y = r * Math.sin(phi) * Math.sin(theta);
+                const z = r * Math.cos(phi);
+                
+                // 设置初始位置在泡泡所在位置
+                positions[i * 3] = position.x + x;
+                positions[i * 3 + 1] = position.y + y;
+                positions[i * 3 + 2] = position.z + z;
+
+                // 计算向外炸开的速度，添加一些随机性
+                // 降低了初始爆炸速度，让扩散更柔和
+                const speed = 8 + Math.random() * 12;
+                velocities.push({
+                    x: (x / r) * speed + (Math.random() - 0.5) * 2,
+                    y: (y / r) * speed + (Math.random() - 0.5) * 2,
+                    z: (z / r) * speed + (Math.random() - 0.5) * 2
+                });
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+            // 使用和环境萤火虫类似的发光材质，但更小更亮，模拟水雾反光
+            const material = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 6,
+                map: particleTexture,
+                transparent: true,
+                opacity: 1,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+
+            const points = new THREE.Points(geometry, material);
+            scene.add(points);
+
+            activeExplosions.push({
+                points: points,
+                velocities: velocities,
+                count: particleCount,
+                material: material
+            });
+        }
+
+        // ==========================================
+        // 5. 状态与交互逻辑
+        // ==========================================
+        let isDetailsMode = false;
+        let isPopped = false; 
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        document.getElementById('avatarLink').addEventListener('click', function(e) {
+            e.preventDefault();
+            isDetailsMode = !isDetailsMode;
+            
+            document.getElementById('bgNew').classList.toggle('active');
+            document.getElementById('mainContainer').classList.toggle('details-mode');
+            
+            if(isDetailsMode) {
+                webglContainer.classList.add('interactive');
+                
+                // 每次重新展开时，重置泡泡状态
+                isPopped = false;
+                bubbles.forEach(b => {
+                    b.mesh.visible = true;
+                    b.sprite.visible = true;
+                    b.sprite.material.opacity = 1;
+                });
+            } else {
+                webglContainer.classList.remove('interactive');
+                // 关闭详情模式时，如果是爆破状态，也需要重置，让它们能从远处重新飞入
+                if (isPopped) {
+                    isPopped = false;
+                    bubbles.forEach(b => {
+                        b.mesh.position.copy(b.hiddenPos); // 瞬间重置回远处
+                        b.mesh.visible = true;
+                        b.sprite.visible = true;
+                        b.sprite.material.opacity = 1;
+                    });
+                }
+            }
+        });
+
+        // 监听 WebGL 容器的点击事件
+        webglContainer.addEventListener('click', (e) => {
+            if (!isDetailsMode || isPopped) return;
+            
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(bubbles.map(b => b.mesh));
+            
+            if (intersects.length > 0) {
+                // 点中了！触发水雾爆破
+                isPopped = true;
+                bubbles.forEach(b => {
+                    b.mesh.visible = false;
+                    b.sprite.visible = false;
+                    createMist(b.mesh.position, b.radius);
+                });
+            }
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            webglRenderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ==========================================
+        // 6. 动画循环
+        // ==========================================
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = Date.now() * 0.001;
+
+            // 6.1 泡泡飞入与自然浮动动画
+            if (!isPopped) {
+                bubbles.forEach((b) => {
+                    let targetX, targetY, targetZ;
+                    if (isDetailsMode) {
+                        targetX = b.targetPos.x + Math.sin(time + b.offset) * 10; 
+                        targetY = b.targetPos.y + Math.sin(time * 1.5 + b.offset) * 15; 
+                        targetZ = b.targetPos.z;
+                    } else {
+                        targetX = b.hiddenPos.x;
+                        targetY = b.hiddenPos.y;
+                        targetZ = b.hiddenPos.z;
+                    }
+
+                    b.mesh.position.x += (targetX - b.mesh.position.x) * 0.04;
+                    b.mesh.position.y += (targetY - b.mesh.position.y) * 0.04;
+                    b.mesh.position.z += (targetZ - b.mesh.position.z) * 0.04;
+                });
+            }
+
+            // 6.2 更新水雾爆破粒子
+            for (let i = activeExplosions.length - 1; i >= 0; i--) {
+                const exp = activeExplosions[i];
+                const positions = exp.points.geometry.attributes.position.array;
+                
+                for (let j = 0; j < exp.count; j++) {
+                    // 应用速度
+                    positions[j*3] += exp.velocities[j].x;
+                    positions[j*3+1] += exp.velocities[j].y;
+                    positions[j*3+2] += exp.velocities[j].z;
+                    
+                    // 空气阻力：稍微减小阻力，让粒子能飘得更远一点再停下
+                    exp.velocities[j].x *= 0.95;
+                    exp.velocities[j].y *= 0.95;
+                    exp.velocities[j].z *= 0.95;
+                    
+                    // 重力下落：极大幅度降低重力，使其更像悬浮的水雾
+                    exp.velocities[j].y -= 0.05;
+                }
+                exp.points.geometry.attributes.position.needsUpdate = true;
+                
+                // 透明度消散：减慢消散速度，延长视觉停留时间
+                exp.material.opacity -= 0.005;
+                if (exp.material.opacity <= 0) {
+                    scene.remove(exp.points);
+                    exp.points.geometry.dispose();
+                    exp.material.dispose();
+                    activeExplosions.splice(i, 1);
+                }
+            }
+
+            // 5.2 渲染粒子萤火虫动画
+            particles.rotation.y += 0.0008; 
+            particles.rotation.x += 0.0004;
+            
+            let targetParticleOpacity = isDetailsMode ? 0.7 : 0;
+            particles.material.opacity += (targetParticleOpacity - particles.material.opacity) * 0.03;
+
+            // 5.3 渲染画面
+            webglRenderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>
